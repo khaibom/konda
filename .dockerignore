@@ -1,0 +1,11 @@
+.git
+.idea
+**/.env*
+*.db
+dump/
+konda
+node_modules/
+.parcel-cache/
+tmp/
+tmp-workspaces/
+web/static/generated-frontend/
