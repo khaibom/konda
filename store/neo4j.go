@@ -13,19 +13,22 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"git.rwth-aachen.de/dsma/publications/software/konda/chatter"
 	"git.rwth-aachen.de/dsma/publications/software/konda/types"
 	"github.com/joho/godotenv"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
 
 const (
-	BASE_DB    = "basedb"
-	OntoExt    = "onto"
-	BATCH_SIZE = 200
-	MAX_LENGTH = 200
+	BASE_DB                     = "basedb"
+	OntoExt                     = "onto"
+	BATCH_SIZE                  = 200
+	MAX_LENGTH                  = 200
+	ontologyEmbeddingDimensions = 3072
 )
 
 var (
@@ -93,6 +96,10 @@ type Neo4jClient struct {
 	GenAIProvider            string
 	GenAIResource            string
 	GenAIEmbeddingDeployment string
+
+	liteLLMEmbeddingClient *chatter.LiteLLMClient
+	liteLLMEmbeddingModel  string
+	embeddingConfigError   error
 }
 
 func init() {
@@ -152,6 +159,17 @@ func init() {
 		GenAIProvider:            genaiProvider,
 		GenAIResource:            genaiResource,
 		GenAIEmbeddingDeployment: genaiEmbeddingDeployment,
+	}
+	if baseURL := os.Getenv("LITELLM_BASE_URL"); baseURL != "" {
+		DbClient.liteLLMEmbeddingModel = strings.TrimSpace(os.Getenv("LITELLM_EMBEDDING_MODEL"))
+		if DbClient.liteLLMEmbeddingModel == "" {
+			DbClient.embeddingConfigError = fmt.Errorf("LITELLM_EMBEDDING_MODEL is required for ontology embeddings")
+		} else {
+			DbClient.liteLLMEmbeddingClient, DbClient.embeddingConfigError = chatter.NewLiteLLMClient(baseURL, os.Getenv("LITELLM_MASTER_KEY"))
+		}
+		if DbClient.embeddingConfigError != nil {
+			slog.Error("Could not configure LiteLLM embeddings", "error", DbClient.embeddingConfigError)
+		}
 	}
 }
 
@@ -265,13 +283,17 @@ func searchNodeByURI(database, uri string) (types.URIMatch, error) {
 }
 
 func SimilaritySearch(searchTerm, database, index string, number int) ([]types.URIMatch, error) {
+	embeddingQuery, params, err := DbClient.embeddingRows([]string{searchTerm})
+	if err != nil {
+		return nil, err
+	}
 	// TODO: We are importing now as rdf not as onto. Therefore we are losing the information about Class vs Relation
-	domainMatches, err := similaritySearch(searchTerm, database, "resourceEmbeddings", number)
+	domainMatches, err := similaritySearch(database, "resourceEmbeddings", number, embeddingQuery, params)
 	if err != nil {
 		return nil, err
 	}
 
-	baseMatches, err := similaritySearch(searchTerm, BASE_DB, index, number)
+	baseMatches, err := similaritySearch(BASE_DB, index, number, embeddingQuery, params)
 	if err != nil {
 		return nil, err
 	}
@@ -279,18 +301,13 @@ func SimilaritySearch(searchTerm, database, index string, number int) ([]types.U
 	return types.MergeMatches(number, domainMatches, baseMatches), nil
 }
 
-func similaritySearch(searchTerm, database, index string, number int) ([]types.URIMatch, error) {
+func similaritySearch(database, index string, number int, embeddingQuery string, params map[string]any) ([]types.URIMatch, error) {
 	session := DbClient.Driver.NewSession(DbClient.Ctx, neo4j.SessionConfig{DatabaseName: database})
 	defer session.Close(DbClient.Ctx)
 
-	if DbClient.AIToken == "" || DbClient.GenAIResource == "" {
-		return nil, fmt.Errorf("neo4j GenAI is not configured (set NEO4J_GENAI_RESOURCE and NEO4J_GENAI_TOKEN or AOAI_CHAT_COMPLETIONS_API_KEY)")
-	}
-
 	// use 100 nearest neighbors because of a bug in neo4j where not the best match was found, then limit to $number
-	query := `
-		WITH genai.vector.encode($searchTerm, $provider, { token: $token, resource: $resource, deployment: $deployment }) AS queryVector
-		CALL db.index.vector.queryNodes($index, 100, queryVector)
+	query := embeddingQuery + `
+		CALL db.index.vector.queryNodes($index, 100, vector)
 		YIELD node, score
 		RETURN 
 			coalesce(node.skos__prefLabel, node.rdfs__label, node.skos__altLabel, node.n4sch__prefLabel, node.n4sch__label, node.n4sch__name, node.n4sch__altLabel, "") as label,
@@ -299,15 +316,8 @@ func similaritySearch(searchTerm, database, index string, number int) ([]types.U
 			score
 		Limit $number;
 		`
-	params := map[string]any{
-		"searchTerm": searchTerm,
-		"token":      DbClient.AIToken,
-		"provider":   DbClient.GenAIProvider,
-		"resource":   DbClient.GenAIResource,
-		"deployment": DbClient.GenAIEmbeddingDeployment,
-		"number":     number,
-		"index":      index,
-	}
+	params["number"] = number
+	params["index"] = index
 
 	result, err := session.Run(DbClient.Ctx, query, params)
 	if err != nil {
@@ -329,9 +339,9 @@ func similaritySearch(searchTerm, database, index string, number int) ([]types.U
 			Score:       score.(float64),
 		})
 
-		if err = result.Err(); err != nil {
-			return nil, fmt.Errorf("result iteration failed: %w", err)
-		}
+	}
+	if err = result.Err(); err != nil {
+		return nil, fmt.Errorf("result iteration failed: %w", err)
 	}
 
 	// Sort matches for each search term by score in descending order
@@ -347,12 +357,16 @@ func BulkSimilaritySearch(labels []string, database, index string, minScore floa
 		empty := make(types.URIMatchMap)
 		return empty, nil
 	}
-	domainMatches, err := bulkSimilaritySearch(labels, minScore, database, "resourceEmbeddings")
+	embeddingQuery, params, err := DbClient.embeddingRows(uniqueStrings(labels))
+	if err != nil {
+		return nil, err
+	}
+	domainMatches, err := bulkSimilaritySearch(minScore, database, "resourceEmbeddings", embeddingQuery, params)
 	if err != nil {
 		return nil, err
 	}
 
-	baseMatches, err := bulkSimilaritySearch(labels, minScore, BASE_DB, index)
+	baseMatches, err := bulkSimilaritySearch(minScore, BASE_DB, index, embeddingQuery, params)
 	if err != nil {
 		return nil, err
 	}
@@ -363,23 +377,14 @@ func BulkSimilaritySearch(labels []string, database, index string, minScore floa
 
 }
 
-func bulkSimilaritySearch(labels []string, minScore float64, database, index string) (types.URIMatchMap, error) {
+func bulkSimilaritySearch(minScore float64, database, index, embeddingQuery string, params map[string]any) (types.URIMatchMap, error) {
 	// Create a session to run transactions
 	session := DbClient.Driver.NewSession(DbClient.Ctx, neo4j.SessionConfig{DatabaseName: database})
 	defer session.Close(DbClient.Ctx)
 
-	if DbClient.AIToken == "" || DbClient.GenAIResource == "" {
-		return nil, fmt.Errorf("neo4j GenAI is not configured (set NEO4J_GENAI_RESOURCE and NEO4J_GENAI_TOKEN or AOAI_CHAT_COMPLETIONS_API_KEY)")
-	}
-
-	labels = uniqueStrings(labels)
-
 	// Cypher query
 	// use 100 nearest neighbors because of a bug where not the best match was found, then limit to 10
-	query := `
-		WITH $labels AS labels
-		CALL genai.vector.encodeBatch(labels, $provider, { token: $token, resource: $resource, deployment: $deployment }) YIELD index, resource, vector
-		WITH index, resource, vector
+	query := embeddingQuery + `
 		CALL db.index.vector.queryNodes($index, 100, vector) YIELD node, score
 		WITH resource AS searchTerm, node.uri AS uri, coalesce(node.skos__prefLabel, node.rdfs__label, node.skos__altLabel, node.n4sch__prefLabel, node.n4sch__label, node.n4sch__name, node.n4sch__altLabel, "") as label,
 			coalesce(node.skos__definition, node.rdfs__comment,node.n4sch__definition, node.n4sch__comment, "") as description, score
@@ -387,14 +392,7 @@ func bulkSimilaritySearch(labels []string, minScore float64, database, index str
 		WITH searchTerm, collect({label: label, description: description, uri: uri, score: score})[0..10] AS matches
 		RETURN searchTerm, matches;
 		`
-	params := map[string]any{
-		"labels":     labels,
-		"index":      index,
-		"token":      DbClient.AIToken,
-		"provider":   DbClient.GenAIProvider,
-		"resource":   DbClient.GenAIResource,
-		"deployment": DbClient.GenAIEmbeddingDeployment,
-	}
+	params["index"] = index
 
 	// Execute the query directly within the session
 	result, err := session.Run(DbClient.Ctx, query, params)
@@ -475,6 +473,44 @@ func CreateBaseEmbeddings() {
 	slog.Info("Finished creating basedb embeddings.")
 }
 
+// embeddingRows gives Cypher the same index, resource, and vector columns for either provider.
+func (c *Neo4jClient) embeddingRows(inputs []string) (string, map[string]any, error) {
+	if c.embeddingConfigError != nil {
+		return "", nil, c.embeddingConfigError
+	}
+	if c.liteLLMEmbeddingClient == nil {
+		if c.AIToken == "" || c.GenAIResource == "" {
+			return "", nil, fmt.Errorf("neo4j GenAI is not configured (set NEO4J_GENAI_RESOURCE and NEO4J_GENAI_TOKEN or AOAI_CHAT_COMPLETIONS_API_KEY)")
+		}
+		return `CALL genai.vector.encodeBatch($inputs, $provider, {token: $token, resource: $resource, deployment: $deployment})
+			YIELD index, resource, vector
+			WITH index, resource, vector WHERE vector IS NOT NULL
+		`, map[string]any{
+				"inputs": inputs, "token": c.AIToken, "provider": c.GenAIProvider,
+				"resource": c.GenAIResource, "deployment": c.GenAIEmbeddingDeployment,
+			}, nil
+	}
+
+	rows := make([]map[string]any, 0, len(inputs))
+	for batch := range slices.Chunk(inputs, BATCH_SIZE) {
+		vectors, err := c.liteLLMEmbeddingClient.Embed(c.Ctx, c.liteLLMEmbeddingModel, batch)
+		if err != nil {
+			return "", nil, err
+		}
+		for i, vector := range vectors {
+			// shortcut: the existing vector indexes require 3072 dimensions until the ontology database is rebuilt.
+			if len(vector) != ontologyEmbeddingDimensions {
+				return "", nil, fmt.Errorf("LiteLLM embedding model %q returned %d dimensions; KONDA's ontology indexes require %d",
+					c.liteLLMEmbeddingModel, len(vector), ontologyEmbeddingDimensions)
+			}
+			rows = append(rows, map[string]any{"index": len(rows), "resource": batch[i], "vector": vector})
+		}
+	}
+	return `UNWIND $embeddingRows AS row
+		WITH row.index AS index, row.resource AS resource, row.vector AS vector
+	`, map[string]any{"embeddingRows": rows}, nil
+}
+
 // TODO: invert createEmbedding and fetch Resource so that RAM does not overflow on millions of entities
 // Since we are potentially holding all of the resources in the map
 // CreateEmbeddings processes batches of resources to generate embeddings
@@ -482,10 +518,6 @@ func CreateEmbeddings(database string, reportProgress types.ProgressCallback) er
 	resources, err := fetchResources(database)
 	if err != nil {
 		return fmt.Errorf("failed to fetch resources: %w", err)
-	}
-
-	if DbClient.AIToken == "" || DbClient.GenAIResource == "" {
-		return fmt.Errorf("neo4j GenAI is not configured (set NEO4J_GENAI_RESOURCE and NEO4J_GENAI_TOKEN or AOAI_CHAT_COMPLETIONS_API_KEY)")
 	}
 
 	if len(resources) == 0 {
@@ -519,32 +551,23 @@ func CreateEmbeddings(database string, reportProgress types.ProgressCallback) er
 			textLen += len(encode)
 		}
 
-		query := `
-        CALL genai.vector.encodeBatch($toEncode, $provider, { token: $token, resource: $resource, deployment: $deployment })
-        YIELD index, vector
+		embeddingQuery, params, err := DbClient.embeddingRows(toEncode)
+		if err != nil {
+			return fmt.Errorf("failed to generate ontology embeddings: %w", err)
+		}
+		query := embeddingQuery + `
         WITH $batch[index] AS resource, vector
-        WHERE vector IS NOT NULL
         MATCH (r:Resource {uri: resource.uri})
         CALL db.create.setNodeVectorProperty(r, 'embedding', vector)
         `
-		params := map[string]any{
-			"toEncode":   toEncode,
-			"batch":      batch,
-			"token":      DbClient.AIToken,
-			"provider":   DbClient.GenAIProvider,
-			"resource":   DbClient.GenAIResource,
-			"deployment": DbClient.GenAIEmbeddingDeployment,
-		}
+		params["batch"] = batch
 
 		result, err := session.Run(DbClient.Ctx, query, params)
 		if err != nil {
 			return fmt.Errorf("failed to execute embedding query: %w", err)
 		}
 
-		// Process the result
-		if result.Next(DbClient.Ctx) {
-			_ = result.Record()
-		} else if err = result.Err(); err != nil {
+		if _, err := result.Consume(DbClient.Ctx); err != nil {
 			return fmt.Errorf("error processing result: %w", err)
 		}
 

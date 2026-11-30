@@ -1,0 +1,20 @@
+# Keep the model entries you have credentials for.
+model_list:
+  - model_name: ki-connect
+    litellm_params:
+      model: "openai/OpenAI GPT OSS 120B"
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  - model_name: openai
+    litellm_params:
+      model: openai/chat-latest
+      api_key: os.environ/KONDA_OPENAI_API_KEY
+
+  - model_name: ontology-embeddings
+    litellm_params:
+      model: openai/text-embedding-3-large
+      api_key: os.environ/KONDA_OPENAI_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

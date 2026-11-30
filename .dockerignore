@@ -1,6 +1,7 @@
 .git
 .idea
 **/.env*
+litellm.yaml
 *.db
 dump/
 konda

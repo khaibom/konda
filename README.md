@@ -10,7 +10,7 @@ KONDA is an open-source web application that helps users to turn datasets and su
 
 You do not need to be an ontology expert to use the guided workflow. KONDA can suggest entities, relationships, and ontology terms with a large language model (LLM), while keeping you in control of every result.
 
-> ⚠️ **Important:** KONDA does not include or provide access to an LLM. The current implementation uses Azure OpenAI and must be connected to your own deployment. API keys, usage costs, and provider terms remain your responsibility.
+> KONDA uses your own LLM credentials. Set `LITELLM_BASE_URL` to route AI suggestions and ontology embeddings through LiteLLM. Leave it unset to use Azure OpenAI directly. See the [Docker Compose setup](DOCKER.md#use-litellm).
 
 ## Contents
 
@@ -86,6 +86,8 @@ Watch the [KONDA demonstration video](https://www.youtube.com/watch?v=7KA0dFhi_o
 ## Getting started
 
 The steps below are intended for the person installing KONDA. Once the application is running, users interact with it through the browser-based workflow described above.
+
+For a container setup, see [Run KONDA with Docker Compose](DOCKER.md). The steps below describe a manual installation with Azure OpenAI.
 
 ### Requirements
 
@@ -215,7 +217,7 @@ KONDA is a locally run web application with the following main components:
 | Backend | Go 1.23, using the standard `net/http` package |
 | User interface | HTML templates, htmx, and Alpine.js |
 | Styling | Tailwind CSS and daisyUI |
-| AI-assisted processing | Azure OpenAI |
+| AI-assisted processing | Azure OpenAI or LiteLLM |
 | Graph storage and RDF processing | Neo4j with APOC, GenAI, and neosemantics |
 | Frontend build | Node.js, npm, and Parcel |
 | Development reload | Air |
