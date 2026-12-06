@@ -1,11 +1,61 @@
 # Keep the model entries you have credentials for.
 model_list:
+  # KI:connect text models use the IDs returned by the authenticated /models endpoint.
   - model_name: ki-connect
     litellm_params:
-      model: "openai/OpenAI GPT OSS 120B"
+      model: openai/gpt-oss-120b
       api_base: https://chat.kiconnect.nrw/api/v1
       api_key: os.environ/KICONNECT_API_KEY
 
+  - model_name: ki-connect-mistral
+    litellm_params:
+      model: openai/mistralai-mistral-small-4-119b
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  - model_name: ki-connect-qwen
+    litellm_params:
+      model: openai/qwen3.8-27b
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  - model_name: ki-connect-luna
+    litellm_params:
+      model: openai/gpt-6-luna
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  - model_name: ki-connect-sol
+    litellm_params:
+      model: openai/gpt-6-sol
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  - model_name: ki-connect-astra
+    litellm_params:
+      model: openai/gpt-6-astra
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+
+  # Qwen returns 4096 dimensions. Select this alias after rebuilding the ontology vectors for Qwen.
+  - model_name: ki-connect-qwen-embeddings
+    litellm_params:
+      model: openai/qwen3-embedding-8b
+      api_base: https://chat.kiconnect.nrw/api/v1
+      api_key: os.environ/KICONNECT_API_KEY
+    model_info:
+      mode: embedding
+
+  # Optional KI:connect alternative. Switching to E5 also requires rebuilding the vectors.
+  # - model_name: ki-connect-e5-embeddings
+  #   litellm_params:
+  #     model: openai/e5-mistral-7b-instruct
+  #     api_base: https://chat.kiconnect.nrw/api/v1
+  #     api_key: os.environ/KICONNECT_API_KEY
+  #   model_info:
+  #     mode: embedding
+
+  # Direct OpenAI entries use the OpenAI API and KONDA_OPENAI_API_KEY.
   - model_name: openai
     litellm_params:
       model: openai/chat-latest

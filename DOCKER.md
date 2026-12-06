@@ -19,11 +19,22 @@ cp -n .env.litellm.example .env.litellm
 openssl rand -hex 32
 ```
 
-1. In `.env`, set `LITELLM_MASTER_KEY` to the generated value prefixed with `sk-`. Set `LITELLM_MODEL` to `ki-connect` or `openai` and `LITELLM_EMBEDDING_MODEL=ontology-embeddings`.
+1. In `.env`, set `LITELLM_MASTER_KEY` to the generated value prefixed with `sk-`. Set `LITELLM_MODEL` to a KI:connect alias from the table below or to `openai` for direct OpenAI access through LiteLLM. Set `LITELLM_EMBEDDING_MODEL=ontology-embeddings`.
 2. In `.env.litellm`, set `KONDA_OPENAI_API_KEY` for the example embedding model. If using KI:connect for suggestions, also set `KICONNECT_API_KEY`.
-3. Keep the corresponding entries in `litellm.yaml` and remove unused suggestion models. If you already have a `litellm.yaml`, copy the `ontology-embeddings` entry from `litellm.example.yaml` into its `model_list`. For KI:connect, use the model's exact display name with the `openai/` prefix. [KI:connect API keys and models](https://help.itc.rwth-aachen.de/en/service/1808737e10424937b76e564ed15d8028/article/4f07ebbbc8c4477a8db9baa441494941/)
+3. Keep the corresponding entries in `litellm.yaml` and remove unused suggestion models. If you already have a `litellm.yaml`, copy any missing entries you need from `litellm.example.yaml` into its `model_list`.
 
-Use the same embedding model as your stored ontology vectors. The stock configuration expects `text-embedding-3-large` at 3072 dimensions. Switching embedding models requires regenerating the stored vectors, even when both models return 3072 values.
+| KI:connect model | Set `LITELLM_MODEL` to |
+| --- | --- |
+| Mistral Small 4 119b | `ki-connect-mistral` |
+| Qwen 3.8 27B | `ki-connect-qwen` |
+| OpenAI GPT OSS 120B | `ki-connect` |
+| OpenAI GPT-6 Luna | `ki-connect-luna` |
+| OpenAI GPT-6 Sol | `ki-connect-sol` |
+| OpenAI GPT-6 Astra | `ki-connect-astra` |
+
+If KI:connect reports that a model is unavailable, check the IDs returned by its authenticated `GET /api/v1/models` endpoint for your API key. Use the returned ID after the `openai/` prefix in `litellm.yaml`, for example `openai/gpt-oss-120b`. [KI:connect API reference](https://chat.kiconnect.nrw/app/api-docs/)
+
+The supplied ontology database uses `ontology-embeddings` (OpenAI `text-embedding-3-large` at 3072 dimensions). See [Using only KI:connect](#using-only-kiconnect) if you want to use your KI:connect key for embeddings as well.
 
 ```sh
 docker compose -f compose.yaml -f compose.litellm.yaml up --build -d
@@ -36,6 +47,12 @@ To switch or add models, choose a `model_name` from `litellm.yaml` as `LITELLM_M
 ```sh
 docker compose -f compose.yaml -f compose.litellm.yaml up -d --force-recreate --no-deps litellm konda
 ```
+
+### Using only KI:connect
+
+The template includes `ki-connect-qwen-embeddings`, which uses the same `KICONNECT_API_KEY` as the KI:connect text models. Qwen returns 4096 dimensions by default. KONDA's expected dimensions and the Neo4j indexes must support that length, and the stored ontology vectors must be regenerated with Qwen. The example files do not perform this migration.
+
+After migrating, copy the `ki-connect-qwen-embeddings` entry into your local `litellm.yaml`, set `LITELLM_EMBEDDING_MODEL=ki-connect-qwen-embeddings` in `.env`, and choose a KI:connect alias for `LITELLM_MODEL`. Keep `KICONNECT_API_KEY` in `.env.litellm` and remove the direct OpenAI entries from `litellm.yaml`. Recreate KONDA and LiteLLM using the Compose command above.
 
 ## Use Azure OpenAI directly
 
