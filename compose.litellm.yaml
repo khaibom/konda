@@ -1,0 +1,30 @@
+services:
+  konda:
+    environment:
+      LITELLM_BASE_URL: http://litellm:4000/v1
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+      LITELLM_MODEL: ${LITELLM_MODEL:?Set LITELLM_MODEL in .env}
+      LITELLM_EMBEDDING_MODEL: ${LITELLM_EMBEDDING_MODEL:?Set LITELLM_EMBEDDING_MODEL in .env}
+    depends_on:
+      litellm:
+        condition: service_healthy
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.113.0
+    command: ["--config", "/app/konda-litellm.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+    env_file: .env.litellm
+    volumes:
+      - type: bind
+        source: ./litellm.yaml
+        target: /app/konda-litellm.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:4000/health/readiness', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s

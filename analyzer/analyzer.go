@@ -21,7 +21,6 @@ import (
 	"git.rwth-aachen.de/dsma/publications/software/konda/view"
 	"git.rwth-aachen.de/dsma/publications/software/konda/web"
 	"git.rwth-aachen.de/dsma/publications/software/konda/workspace"
-	"github.com/joho/godotenv"
 )
 
 var (
@@ -615,15 +614,26 @@ func initializeChatter() {
 		return
 	}
 
-	err := godotenv.Load()
-	if err != nil {
+	systemMessage := os.Getenv("AOAI_SYSTEM_MESSAGE")
+
+	if baseURL := os.Getenv("LITELLM_BASE_URL"); baseURL != "" {
+		model := os.Getenv("LITELLM_MODEL")
+		if model == "" {
+			fmt.Fprintln(os.Stderr, "LITELLM_MODEL is required")
+			return
+		}
+		client, err := chatter.NewLiteLLMClient(baseURL, os.Getenv("LITELLM_MASTER_KEY"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error creating LiteLLM client: %s\n", err)
+			return
+		}
+		chat = chatter.NewAIChatter(client, &chatter.ChatOptions{Model: model, SystemMessage: systemMessage})
 		return
 	}
 
 	apiKey := os.Getenv("AOAI_CHAT_COMPLETIONS_API_KEY")
 	model := os.Getenv("AOAI_CHAT_COMPLETIONS_MODEL")
 	apiEndpoint := os.Getenv("AOAI_CHAT_COMPLETIONS_ENDPOINT")
-	systemMessage := os.Getenv("AOAI_SYSTEM_MESSAGE")
 
 	if apiKey == "" || model == "" || apiEndpoint == "" {
 		fmt.Fprintln(os.Stderr, "Missing azure client environment variables")
@@ -646,6 +656,9 @@ func initializeChatter() {
 }
 
 func prompt[T any](result *T, templPath string, params any, workDir *workspace.Workspace, iteration ...int) error {
+	if chat == nil {
+		return fmt.Errorf("chat provider is not configured; check the KONDA environment variables")
+	}
 	// TODO: refactor this into templates.go
 	templ, err := template.New(filepath.Base(templPath)).Funcs(view.Funcs).ParseFS(web.StaticDir, templPath)
 	if err != nil {

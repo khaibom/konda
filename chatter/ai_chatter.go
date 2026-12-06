@@ -26,8 +26,6 @@ type Chatter interface {
 type AIChatter struct {
 	chatOptions *ChatOptions
 	client      Chatter
-	// TODO: fix system and user messages
-	messages []string
 }
 
 type ChatOptions struct {
@@ -37,11 +35,10 @@ type ChatOptions struct {
 }
 
 func NewAIChatter(client Chatter, options *ChatOptions) *AIChatter {
-	return &AIChatter{client: client, chatOptions: options, messages: nil}
+	return &AIChatter{client: client, chatOptions: options}
 }
 
 func (a *AIChatter) Chat(prompt string, options *ChatOptions) (string, error) {
-	// TODO: How much context do we want to keep? This needs to be configured with each model and each API
 	if chatterDisabled() {
 		return "", fmt.Errorf("chatter is disabled")
 	}
@@ -50,17 +47,13 @@ func (a *AIChatter) Chat(prompt string, options *ChatOptions) (string, error) {
 		options = a.chatOptions
 	}
 
-	a.messages = append(a.messages, prompt)
-
-	reply, tokens, err := a.client.Chat(a.messages, options)
+	reply, tokens, err := a.client.Chat([]string{prompt}, options)
 	if err != nil {
 		return "", err
 	}
 
 	saveTokensUsed(tokens)
 
-	a.messages = append(a.messages, prompt)
-	a.messages = append(a.messages, reply)
 	// fmt.Println("--------------")
 	// fmt.Println("Prompt:")
 	// fmt.Println(prompt)

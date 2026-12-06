@@ -10,6 +10,8 @@ konda.exe
 .env
 .env.*
 !.env.example
+!.env.litellm.example
+/litellm.yaml
 
 # Local databases / runtime state
 db-*.db
