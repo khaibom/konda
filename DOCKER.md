@@ -50,9 +50,19 @@ docker compose -f compose.yaml -f compose.litellm.yaml up -d --force-recreate --
 
 ### Using only KI:connect
 
-The template includes `ki-connect-qwen-embeddings`, which uses the same `KICONNECT_API_KEY` as the KI:connect text models. Qwen returns 4096 dimensions by default. KONDA's expected dimensions and the Neo4j indexes must support that length, and the stored ontology vectors must be regenerated with Qwen. The example files do not perform this migration.
+The template includes `ki-connect-qwen-embeddings`, which uses the same `KICONNECT_API_KEY` as the KI:connect text models. Qwen returns 4096 dimensions. KONDA stores those vectors in separate Neo4j indexes and keeps the original 3072-dimension vectors.
 
-After migrating, copy the `ki-connect-qwen-embeddings` entry into your local `litellm.yaml`, set `LITELLM_EMBEDDING_MODEL=ki-connect-qwen-embeddings` in `.env`, and choose a KI:connect alias for `LITELLM_MODEL`. Keep `KICONNECT_API_KEY` in `.env.litellm` and remove the direct OpenAI entries from `litellm.yaml`. Recreate KONDA and LiteLLM using the Compose command above.
+1. Copy the `ki-connect-qwen-embeddings` entry into your local `litellm.yaml`. In `.env`, set `LITELLM_EMBEDDING_MODEL=ki-connect-qwen-embeddings` and choose a KI:connect alias for `LITELLM_MODEL`. Keep `KICONNECT_API_KEY` in `.env.litellm` and remove unused direct OpenAI entries from `litellm.yaml`.
+2. From the KONDA directory, rebuild the app, reload the gateway, and generate the Qwen vectors:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.litellm.yaml build konda
+   docker compose -f compose.yaml -f compose.litellm.yaml up -d --force-recreate --wait litellm
+   docker compose -f compose.yaml -f compose.litellm.yaml run --rm konda reindex-ontologies
+   docker compose -f compose.yaml -f compose.litellm.yaml up -d konda
+   ```
+
+The command processes the supplied database and existing session ontologies. If interrupted, rerun `reindex-ontologies` to fill the missing vectors. Later ontology uploads are indexed as part of the usual workflow.
 
 ## Use Azure OpenAI directly
 

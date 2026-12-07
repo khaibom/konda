@@ -22,6 +22,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "reindex-ontologies" {
+		if err := store.ReindexOntologyEmbeddings(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	if _, err := os.Stat(".env"); err == nil {
 		err := godotenv.Load()
 		if err != nil {

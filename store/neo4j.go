@@ -317,7 +317,7 @@ func similaritySearch(database, index string, number int, embeddingQuery string,
 		Limit $number;
 		`
 	params["number"] = number
-	params["index"] = index
+	params["index"] = index + DbClient.ontologyVectors().suffix
 
 	result, err := session.Run(DbClient.Ctx, query, params)
 	if err != nil {
@@ -392,7 +392,7 @@ func bulkSimilaritySearch(minScore float64, database, index, embeddingQuery stri
 		WITH searchTerm, collect({label: label, description: description, uri: uri, score: score})[0..10] AS matches
 		RETURN searchTerm, matches;
 		`
-	params["index"] = index
+	params["index"] = index + DbClient.ontologyVectors().suffix
 
 	// Execute the query directly within the session
 	result, err := session.Run(DbClient.Ctx, query, params)
@@ -491,17 +491,17 @@ func (c *Neo4jClient) embeddingRows(inputs []string) (string, map[string]any, er
 			}, nil
 	}
 
+	layout := c.ontologyVectors()
 	rows := make([]map[string]any, 0, len(inputs))
-	for batch := range slices.Chunk(inputs, BATCH_SIZE) {
+	for batch := range slices.Chunk(inputs, layout.batchSize) {
 		vectors, err := c.liteLLMEmbeddingClient.Embed(c.Ctx, c.liteLLMEmbeddingModel, batch)
 		if err != nil {
 			return "", nil, err
 		}
 		for i, vector := range vectors {
-			// shortcut: the existing vector indexes require 3072 dimensions until the ontology database is rebuilt.
-			if len(vector) != ontologyEmbeddingDimensions {
+			if len(vector) != layout.dimensions {
 				return "", nil, fmt.Errorf("LiteLLM embedding model %q returned %d dimensions; KONDA's ontology indexes require %d",
-					c.liteLLMEmbeddingModel, len(vector), ontologyEmbeddingDimensions)
+					c.liteLLMEmbeddingModel, len(vector), layout.dimensions)
 			}
 			rows = append(rows, map[string]any{"index": len(rows), "resource": batch[i], "vector": vector})
 		}
@@ -515,13 +515,13 @@ func (c *Neo4jClient) embeddingRows(inputs []string) (string, map[string]any, er
 // Since we are potentially holding all of the resources in the map
 // CreateEmbeddings processes batches of resources to generate embeddings
 func CreateEmbeddings(database string, reportProgress types.ProgressCallback) error {
-	resources, err := fetchResources(database)
+	layout := DbClient.ontologyVectors()
+	resources, err := fetchResources(database, layout.property)
 	if err != nil {
 		return fmt.Errorf("failed to fetch resources: %w", err)
 	}
 
-	if len(resources) == 0 {
-		// TODO: do we want an error here? fmt.Errorf("No resources found without embeddings.")
+	if len(resources) == 0 && layout.suffix == "" {
 		return nil
 	}
 
@@ -536,8 +536,8 @@ func CreateEmbeddings(database string, reportProgress types.ProgressCallback) er
 		reportProgress(progress, msg)
 	}
 
-	for i := 0; i < len(resources); i += BATCH_SIZE {
-		end := i + BATCH_SIZE
+	for i := 0; i < len(resources); i += layout.batchSize {
+		end := i + layout.batchSize
 		if end > len(resources) {
 			end = len(resources)
 		}
@@ -558,9 +558,10 @@ func CreateEmbeddings(database string, reportProgress types.ProgressCallback) er
 		query := embeddingQuery + `
         WITH $batch[index] AS resource, vector
         MATCH (r:Resource {uri: resource.uri})
-        CALL db.create.setNodeVectorProperty(r, 'embedding', vector)
+        CALL db.create.setNodeVectorProperty(r, $property, vector)
         `
 		params["batch"] = batch
+		params["property"] = layout.property
 
 		result, err := session.Run(DbClient.Ctx, query, params)
 		if err != nil {
@@ -577,12 +578,15 @@ func CreateEmbeddings(database string, reportProgress types.ProgressCallback) er
 			reportProgress(progress, msg)
 		}
 	}
+	if layout.suffix != "" {
+		return ensureQwenVectorIndexes(session, layout)
+	}
 	// log.Printf("Embeddings successfully generated, and used %d tokens - so about: %f Euro", textLen/4, float64(textLen)/4/1000*0.000124)
 	return nil
 }
 
 // fetchResources retrieves Resource nodes without embeddings
-func fetchResources(database string) ([]map[string]string, error) {
+func fetchResources(database, property string) ([]map[string]string, error) {
 	session := DbClient.Driver.NewSession(DbClient.Ctx, neo4j.SessionConfig{DatabaseName: database})
 	defer session.Close(DbClient.Ctx)
 
@@ -591,10 +595,10 @@ func fetchResources(database string) ([]map[string]string, error) {
 		WITH coalesce(r.skos__prefLabel, r.rdfs__label, r.skos__altLabel, r.n4sch__prefLabel, r.n4sch__label, r.n4sch__name, r.n4sch__altLabel, "") as label,
 		coalesce(r.skos__definition, r.rdfs__comment,r.n4sch__definition, r.n4sch__comment, "") as description,
 		r
-		WHERE size(label) > 0 AND r.embedding IS NULL
+		WHERE size(label) > 0 AND r[$property] IS NULL
 		RETURN r.uri AS uri, label, description
 	`
-	result, err := session.Run(DbClient.Ctx, query, nil)
+	result, err := session.Run(DbClient.Ctx, query, map[string]any{"property": property})
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}

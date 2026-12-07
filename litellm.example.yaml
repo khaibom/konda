@@ -37,7 +37,7 @@ model_list:
       api_base: https://chat.kiconnect.nrw/api/v1
       api_key: os.environ/KICONNECT_API_KEY
 
-  # Qwen returns 4096 dimensions. Select this alias after rebuilding the ontology vectors for Qwen.
+  # Qwen returns 4096 dimensions. Select this alias and run reindex-ontologies as described in DOCKER.md.
   - model_name: ki-connect-qwen-embeddings
     litellm_params:
       model: openai/qwen3-embedding-8b
